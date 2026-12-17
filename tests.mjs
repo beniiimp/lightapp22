@@ -23,6 +23,15 @@ return async function(){
  connect();await idle();ok(!txs.length&&!$('probe').disabled&&$('effect').disabled);
  probe();await idle();ok(settings?.mask===64&&txs[0]==='02 00 00'&&!$('effect').disabled);
  mask=2;drawMix();ok(!$("mixApply").disabled);$("mixApply").onclick();await idle();ok(txs[1]==='05 01 02 03 02'&&!settings);drop();ok($('probe').disabled);
+ for(let id of ['FFF1','0xfff1',65521,'0000FFF1',uuid('fff1').toUpperCase(),uuid('fff1').replace(/-/g,'')])ok(matches({uuid:id},'fff1'));
+ ok(!matches({uuid:'FFF3'},'fff1'));
+ c.uuid='FFF4';t.uuid='FFF1';delete c.properties;delete t.properties;
+ t.writeValue=t.writeValueWithResponse;delete t.writeValueWithResponse;
+ connect();await idle();ok(!$('probe').disabled&&$('effect').disabled&&txs.length===2);
+ probe();await idle();ok(settings?.mask===64&&txs.length===3);drop();
+ server.getPrimaryService=id=>{if(id!==svc)throw Error();return {getCharacteristics:()=>[c],getCharacteristic:x=>x===65521?t:null}};
+ connect();await idle();ok(!$('probe').disabled);drop();
+ t.uuid='fff3';connect();await idle();ok($('probe').disabled&&txs.length===3);drop();
  return n
 }`)(doc,{bluetooth:{}},{isSecureContext:true},()=>true,setTimeout,clearTimeout);console.log(await test(),'checks passed')}
 await runTests();
