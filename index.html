@@ -3,8 +3,8 @@
 <title>Christmas Light Studio</title>
 <style>
 *{box-sizing:border-box}body{margin:auto;max-width:560px;background:radial-gradient(ellipse at top,#29221c,transparent 470px),#101012;color:#fcf5e9;font:16px/1.45 system-ui;padding:32px 16px 70px;color-scheme:dark;accent-color:#ffd08c}h1{font-size:30px;letter-spacing:-1.3px;line-height:1.13;margin:8px 0 24px}h2{font-size:19px;margin:4px 0 10px}small,label,p{color:#c6c1ba;font-size:14px}header{color:#ebc48e;letter-spacing:2px;font-size:11px;font-weight:700}section,details{margin:12px 0;padding:18px;border:1px solid #ffffff15;background:#1d1d20;border-radius:24px}button,input,select,textarea{width:100%;font:inherit;border:0;border-radius:14px;padding:12px;min-height:48px;margin:5px 0;background:#333337;color:inherit}button{font-weight:600;transition:transform .18s}button:active{transform:scale(.97)}button:disabled,select:disabled,input:disabled{opacity:.42}.gold{background:#ffda99;color:#291805}.row{display:flex;align-items:center;gap:8px}.row>*{flex:1;min-width:0}summary{cursor:pointer;padding:6px 0;font-weight:650}pre,textarea{white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto;font:12px/1.6 monospace}#msg,#report,output{color:#ffda99;overflow-wrap:anywhere}#strand{display:flex;justify-content:space-around;margin:24px 0 30px;border-top:2px solid #66513b}i{width:13px;height:20px;border-radius:50%;background:currentColor;box-shadow:0 6px 20px 4px currentColor;color:#ff4139}i:nth-child(even){color:#ffd16c}#test{position:relative;border-color:#bb935c}#tree div{border-top:1px solid #ffffff15;padding:9px 0;overflow-wrap:anywhere}#tree button{width:auto;margin-right:6px}a{color:#ffda99}
-</style>
-<header>AX8–719021　 /　 BLE 01</header><h1>Christmas Light Studio</h1>
+#choices button{text-align:left}#choices button[aria-pressed=true]{background:#473720;color:#ffda99;outline:1px solid #bd9353}#mixHex{font-family:monospace;letter-spacing:2px}</style>
+<header>AX8–719021　 /　 BLE 02</header><h1>Christmas Light Studio</h1>
 <section><h2 id="state">Disconnected</h2><small id="name">LED-6-02 · Close LightApp and nRF Connect first.</small>
 <button class="gold" id="connect">Connect lights</button><button id="again" hidden>Reconnect</button>
 <p id="msg" role="status">First connection discovers services and reads values only.</p>
@@ -17,6 +17,12 @@
 <button id="clock" disabled>Check power & sync clock</button><button id="power" disabled>Power unknown</button>
 <label>Brightness · <output id="level">—</output><input type="range" min="10" max="99" id="slider" disabled></label>
 <button id="bright" disabled>Set brightness</button><select id="mode" disabled></select><button id="effect" disabled>Set effect</button><button id="restore" disabled>Restore first effect</button><small>Restores the first reported mode of this connection. For recovery, disconnect and choose Stay on in LightApp or power cycle normally.</small></section>
+<section><header>SCINAN · EFFECT MIXER</header><h2>Choose effects</h2>
+<p>Select one effect or let the controller cycle through several. These switches select animations, not LED colours. Stay on lights all four colours.</p>
+<div id="choices"></div><p id="mixInfo"></p>
+<label>FFF1 · Hex for nRF Connect<input readonly id="mixHex" onclick="this.select()"></label>
+<button id="mixCopy">Copy hex</button><button class="gold" disabled id="mixApply">Review & send</button>
+<small>Copy works without Bluetooth. To send from Bluefy, connect and check settings first. <a href="https://github.com/alex3305/pyscinanled">Scinan Python reference</a></small></section>
 <details><summary>GATT explorer</summary><p>Only browser-accessible services appear. Notifications change the subscription only.</p><div id="tree"></div><label>Operation timeout in seconds<input id="seconds" type="number" min="3" max="30" value="10"></label><button id="wide">Choose without name filter</button></details>
 <details><summary>Protocol & hex console</summary><p>Family reference · FFF0 / FFF1 with response / FFF4 notify. Experimental on this unit. Console accepts only the settings request, listed single effects, auto and brightness 0A–63. No timer, reset, raw channel or firmware commands.</p>
 <pre id="library"></pre><input id="hex" placeholder="02 00 00" maxlength="24"><button id="send" disabled>Review packet</button>
@@ -50,6 +56,16 @@ function log(type,data=''){
  events.push({time:new Date().toISOString(),type,data});events=events.slice(-500);
  $('log').textContent=events.slice(-40).reverse().map(e=>e.time.slice(11,19)+'Z '+e.type+' '+JSON.stringify(e.data)).join('\n')
 }
+let mask=64;
+function mixPacket(m){if(!Number.isInteger(m)||m<1||m>127)throw Error('Choose at least one effect');return [5,1,2,3,m]}
+function drawMix(){
+ const selected=effects.slice(0,7).filter((_,i)=>mask&(1<<i));
+ $('mixInfo').textContent=mask?(selected.length===1?'Single effect · ':'Cycle · ')+selected.join(' + '):'Choose at least one effect';
+ $('mixHex').value=mask?hex(mixPacket(mask)).replace(/ /g,''):'';
+ $('mixCopy').disabled=!mask;$('mixApply').disabled=!mask||$('effect').disabled;
+ $('mixCopy').textContent='Copy hex';
+ effects.slice(0,7).forEach((s,i)=>{const b=$('choice'+i);if(b){const active=!!(mask&(1<<i));b.textContent=(active?'✓　':'○　')+s;b.setAttribute('aria-pressed',String(active))}})
+}
 function render(){
  let on=connected(), ready=on&&device.name===expected&&tx?.properties.write&&rx?.properties.notify&&!busy;
  $('state').textContent=on?'Connected':busy?'Working…':'Disconnected';
@@ -57,7 +73,7 @@ function render(){
  $('connect').disabled=busy&&!on;$('wide').disabled=busy||on;$('again').hidden=!device||on||busy;
  $('probe').disabled=$('send').disabled=!ready;
  for(let id of ['clock','slider','bright','mode','effect','power','restore'])$(id).disabled=!ready||!settings;
- if(!first||!original(first))$('restore').disabled=true;
+ drawMix();if(!first||!original(first))$('restore').disabled=true;
  if(power==null)$('power').disabled=true;
  $('power').textContent=power==null?'Power unknown':(power&1?'Turn off':'Turn on')+' · timers '+(power&2?'enabled':'disabled');
  $('lock').textContent=settings?'Report matched. Confirm changes on the strand.':'Waiting for a compatible 18-byte report.';
@@ -203,9 +219,12 @@ $('library').textContent='02 00 00  Settings\n03 01 01 bb  Brightness\n'+effects
 $('send').onclick=()=>{try{command(parse($('hex').value))}catch(e){alert(e.message)}};
 $('observe').onclick=()=>observe('Visual only · '+$('phase').value+' · Check for steady red and yellow, no blue or green.');
 $('record').onclick=()=>{if(!$('result').value)return alert('Choose a result');log('Observed',{trial,result:$('result').value,notes:$('notes').value});$('test').hidden=true;say('Observation saved in the session log.')};
-const json=()=>JSON.stringify({build:1,events},null,2);
+const json=()=>JSON.stringify({build:2,events},null,2);
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(json());$('copy').textContent='Copied';setTimeout(()=>$('copy').textContent='Copy JSON',1700)}catch{$('fallback').hidden=false;$('fallback').value=json();$('fallback').select()}};
 $('save').onclick=()=>{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([json()],{type:'application/json'}));a.download='lights.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)};
 $('clear').onclick=()=>{events=[];$('log').textContent=$('fallback').value='';$('fallback').hidden=true};
+effects.slice(0,7).forEach((s,i)=>{const b=add($('choices'),'button',s,()=>{mask^=1<<i;drawMix()});b.id='choice'+i});
+$('mixCopy').onclick=async()=>{try{await navigator.clipboard.writeText($('mixHex').value);$('mixCopy').textContent='Copied'}catch{$('mixHex').select();$('mixCopy').textContent='Hold the selected text and tap Copy'}};
+$('mixApply').onclick=()=>{if(mask&&settings)ask(mixPacket(mask),'Selected effects',$('mixInfo').textContent,'','Changes the mode and may cause flashing or fading. Multiple effects cycle automatically.')};
 render();if(!navigator.bluetooth?.requestDevice)say('Web Bluetooth unavailable. Open this URL in Bluefy.');
 </script></html>
