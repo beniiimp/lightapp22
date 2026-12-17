@@ -4,7 +4,7 @@
 <style>
 *{box-sizing:border-box}body{margin:auto;max-width:560px;background:radial-gradient(ellipse at top,#29221c,transparent 470px),#101012;color:#fcf5e9;font:16px/1.45 system-ui;padding:32px 16px 70px;color-scheme:dark;accent-color:#ffd08c}h1{font-size:30px;letter-spacing:-1.3px;line-height:1.13;margin:8px 0 24px}h2{font-size:19px;margin:4px 0 10px}small,label,p{color:#c6c1ba;font-size:14px}header{color:#ebc48e;letter-spacing:2px;font-size:11px;font-weight:700}section,details{margin:12px 0;padding:18px;border:1px solid #ffffff15;background:#1d1d20;border-radius:24px}button,input,select,textarea{width:100%;font:inherit;border:0;border-radius:14px;padding:12px;min-height:48px;margin:5px 0;background:#333337;color:inherit}button{font-weight:600;transition:transform .18s}button:active{transform:scale(.97)}button:disabled,select:disabled,input:disabled{opacity:.42}.gold{background:#ffda99;color:#291805}.row{display:flex;align-items:center;gap:8px}.row>*{flex:1;min-width:0}summary{cursor:pointer;padding:6px 0;font-weight:650}pre,textarea{white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto;font:12px/1.6 monospace}#msg,#report,output{color:#ffda99;overflow-wrap:anywhere}#strand{display:flex;justify-content:space-around;margin:24px 0 30px;border-top:2px solid #66513b}i{width:13px;height:20px;border-radius:50%;background:currentColor;box-shadow:0 6px 20px 4px currentColor;color:#ff4139}i:nth-child(even){color:#ffd16c}#test{position:relative;border-color:#bb935c}#tree div{border-top:1px solid #ffffff15;padding:9px 0;overflow-wrap:anywhere}#tree button{width:auto;margin-right:6px}a{color:#ffda99}
 #choices button{text-align:left}#choices button[aria-pressed=true]{background:#473720;color:#ffda99;outline:1px solid #bd9353}#mixHex{font-family:monospace;letter-spacing:2px}</style>
-<header>AX8–719021　 /　 BLE 02</header><h1>Christmas Light Studio</h1>
+<header>AX8–719021　 /　 BLE 03</header><h1>Christmas Light Studio</h1>
 <section><h2 id="state">Disconnected</h2><small id="name">LED-6-02 · Close LightApp and nRF Connect first.</small>
 <button class="gold" id="connect">Connect lights</button><button id="again" hidden>Reconnect</button>
 <p id="msg" role="status">First connection discovers services and reads values only.</p>
@@ -66,8 +66,24 @@ function drawMix(){
  $('mixCopy').textContent='Copy hex';
  effects.slice(0,7).forEach((s,i)=>{const b=$('choice'+i);if(b){const active=!!(mask&(1<<i));b.textContent=(active?'✓　':'○　')+s;b.setAttribute('aria-pressed',String(active))}})
 }
+function canonical(v){
+ let x=(typeof v==='number'?v.toString(16):String(v??'')).trim().toLowerCase().replace(/^0x/,'').replace(/[{}-]/g,'');
+ if(/^[0-9a-f]{4}$/.test(x))return uuid(x);
+ if(/^[0-9a-f]{8}$/.test(x))return x+svc.slice(8);
+ return x.length===32?x.slice(0,8)+'-'+x.slice(8,12)+'-'+x.slice(12,16)+'-'+x.slice(16,20)+'-'+x.slice(20):'';
+}
+function matches(c,k){return canonical(c?.uuid)===uuid(k)}
+function rightName(){return String(device?.name??'').replace(/\0+$/,'').trim()===expected}
+function issue(){
+ if(!rightName())return 'Select '+expected;
+ if(!matches(tx,'fff1'))return 'FFF1 missing from FFF0';
+ if(!matches(rx,'fff4'))return 'FFF4 missing from FFF0';
+ if(!tx.writeValueWithResponse&&(!tx.writeValue||tx.properties?.writeWithoutResponse))return 'FFF1 write with response unavailable';
+ if(!rx.startNotifications||!rx.addEventListener)return 'FFF4 notifications unavailable';
+ return ''
+}
 function render(){
- let on=connected(), ready=on&&device.name===expected&&tx?.properties.write&&rx?.properties.notify&&!busy;
+ let on=connected(), ready=on&&!issue()&&!busy;
  $('state').textContent=on?'Connected':busy?'Working…':'Disconnected';
  $('connect').textContent=on?'Disconnect':'Connect lights';
  $('connect').disabled=busy&&!on;$('wide').disabled=busy||on;$('again').hidden=!device||on||busy;
@@ -115,7 +131,7 @@ async function subscribe(c,op){
 }
 function add(parent,tag,s,fn){let n=document.createElement(tag);n.textContent=s;if(fn)n.onclick=fn;parent.append(n);return n}
 function show(c,root){
- let p=c.properties,props=['read','write','writeWithoutResponse','notify','indicate'].filter(k=>p[k]);
+ let p=c.properties||{},props=['read','write','writeWithoutResponse','notify','indicate'].filter(k=>p[k]);
  log('Characteristic',[c.uuid,props]);let row=add(root,'div',c.uuid+' · '+props.join(' / '));let out=add(row,'pre','');
  async function read(op){let v=await op(()=>c.readValue());out.textContent=hex(v);log('Read '+c.uuid,out.textContent)}
  if(p.read)add(row,'button','Read',()=>run(read));
@@ -142,31 +158,44 @@ function connect(wide=false,reuse=false){
  try{service=await op(()=>server.getPrimaryService(id))}catch(e){if(id===svc||e.message==='Timeout')throw e;log('Unavailable',id);continue}
  log('Service',id);let root=add($('tree'),'div',id);
  let chars;
- try{chars=await op(()=>service.getCharacteristics())}catch(e){
+ try{chars=Array.from(await op(()=>service.getCharacteristics())||[])}catch(e){
  if(e.message==='Timeout')throw e;chars=[];
  for(let key of id===svc?['fff1','fff2','fff3','fff4','fff5']:['2a29','2a24','2a26','2a27']){
  try{chars.push(await op(()=>service.getCharacteristic(uuid(key))))}catch(err){if(err.message==='Timeout')throw err;log('Unavailable',key)}
  }}
- for(let c of chars){
- if(id===svc&&c.uuid===uuid('fff1'))tx=c;
- if(id===svc&&c.uuid===uuid('fff4'))rx=c;
+ if(id===svc&&service.getCharacteristic){
+ for(let key of ['fff1','fff4']){
+ if(chars.some(c=>matches(c,key)))continue;
+ for(let alias of [uuid(key),parseInt(key,16),key.toUpperCase()]){
+ try{
+ let c=await op(()=>service.getCharacteristic(alias));
+ if(matches(c,key)){chars.push(c);break}
+ }catch(e){if(e.message==='Timeout')throw e;log('Lookup failed',[key,String(e)])}
+ }
+ }
+ }
+ for(let c of chars.filter(Boolean)){
+ if(id===svc&&matches(c,'fff1'))tx=c;
+ if(id===svc&&matches(c,'fff4'))rx=c;
  let read=show(c,root);
- if(device.name===expected&&c.properties.read&&['fff1','fff2','fff5','2a29','2a24','2a26','2a27'].some(k=>uuid(k)===c.uuid)){
+ if(rightName()&&c.properties?.read&&['fff1','fff2','fff5','2a29','2a24','2a26','2a27'].some(k=>matches(c,k))){
  try{await read(op)}catch(e){if(e.message==='Timeout')throw e;log('Read failed',String(e))}
  }
  }
  }
- say(device.name===expected&&tx?.properties.write&&rx?.properties.notify?'Discovery complete. Tap Check settings.':'Profile mismatch. Writes locked. Export the log.')
+ log('Profile',{tx:tx?.uuid,rx:rx?.uuid,write:tx?.properties?.write,notify:rx?.properties?.notify,issue:issue()});
+ say(issue()?issue()+'. Reconnect or copy the session log.':'Tap Check settings to verify the controller reply.')
  })
 }
 function lost(e){if(e.target===device&&!connected()){reset();log('Link lost');say('Link closed. Reconnect or open LightApp.')}}
 async function write(c,a,response=true){
  const data=Uint8Array.from(a);
- if(response&&c.properties.write){
+ if(c!==tx||issue()||(!settings&&hex(a)!=='02 00 00'))throw Error('Settings verification required');
+ if(response){
  if(c.writeValueWithResponse)return c.writeValueWithResponse(data);
- if(c.writeValue&&!c.properties.writeWithoutResponse)return c.writeValue(data)
+ if(c.writeValue&&!c.properties?.writeWithoutResponse)return c.writeValue(data)
  }
- if(!response&&c.properties.writeWithoutResponse&&c.writeValueWithoutResponse)return c.writeValueWithoutResponse(data);
+ if(!response&&c.properties?.writeWithoutResponse&&c.writeValueWithoutResponse)return c.writeValueWithoutResponse(data);
  throw Error('Required write type unavailable')
 }
 function ask(a,purpose,expect,key='',risk='May change the selected lighting setting.'){
@@ -219,7 +248,7 @@ $('library').textContent='02 00 00  Settings\n03 01 01 bb  Brightness\n'+effects
 $('send').onclick=()=>{try{command(parse($('hex').value))}catch(e){alert(e.message)}};
 $('observe').onclick=()=>observe('Visual only · '+$('phase').value+' · Check for steady red and yellow, no blue or green.');
 $('record').onclick=()=>{if(!$('result').value)return alert('Choose a result');log('Observed',{trial,result:$('result').value,notes:$('notes').value});$('test').hidden=true;say('Observation saved in the session log.')};
-const json=()=>JSON.stringify({build:2,events},null,2);
+const json=()=>JSON.stringify({build:3,events},null,2);
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(json());$('copy').textContent='Copied';setTimeout(()=>$('copy').textContent='Copy JSON',1700)}catch{$('fallback').hidden=false;$('fallback').value=json();$('fallback').select()}};
 $('save').onclick=()=>{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([json()],{type:'application/json'}));a.download='lights.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)};
 $('clear').onclick=()=>{events=[];$('log').textContent=$('fallback').value='';$('fallback').hidden=true};
