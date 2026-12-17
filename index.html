@@ -4,11 +4,18 @@
 <style>
 *{box-sizing:border-box}body{margin:auto;max-width:560px;background:radial-gradient(ellipse at top,#29221c,transparent 470px),#101012;color:#fcf5e9;font:16px/1.45 system-ui;padding:32px 16px 70px;color-scheme:dark;accent-color:#ffd08c}h1{font-size:30px;letter-spacing:-1.3px;line-height:1.13;margin:8px 0 24px}h2{font-size:19px;margin:4px 0 10px}small,label,p{color:#c6c1ba;font-size:14px}header{color:#ebc48e;letter-spacing:2px;font-size:11px;font-weight:700}section,details{margin:12px 0;padding:18px;border:1px solid #ffffff15;background:#1d1d20;border-radius:24px}button,input,select,textarea{width:100%;font:inherit;border:0;border-radius:14px;padding:12px;min-height:48px;margin:5px 0;background:#333337;color:inherit}button{font-weight:600;transition:transform .18s}button:active{transform:scale(.97)}button:disabled,select:disabled,input:disabled{opacity:.42}.gold{background:#ffda99;color:#291805}.row{display:flex;align-items:center;gap:8px}.row>*{flex:1;min-width:0}summary{cursor:pointer;padding:6px 0;font-weight:650}pre,textarea{white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto;font:12px/1.6 monospace}#msg,#report,output{color:#ffda99;overflow-wrap:anywhere}#strand{display:flex;justify-content:space-around;margin:24px 0 30px;border-top:2px solid #66513b}i{width:13px;height:20px;border-radius:50%;background:currentColor;box-shadow:0 6px 20px 4px currentColor;color:#ff4139}i:nth-child(even){color:#ffd16c}#test{position:relative;border-color:#bb935c}#tree div{border-top:1px solid #ffffff15;padding:9px 0;overflow-wrap:anywhere}#tree button{width:auto;margin-right:6px}a{color:#ffda99}
 #choices button{text-align:left}#choices button[aria-pressed=true]{background:#473720;color:#ffda99;outline:1px solid #bd9353}#mixHex{font-family:monospace;letter-spacing:2px}</style>
-<header>AX8–719021　 /　 BLE 03</header><h1>Christmas Light Studio</h1>
+<header>AX8–719021　 /　 BLE 04</header><h1>Christmas Light Studio</h1>
 <section><h2 id="state">Disconnected</h2><small id="name">LED-6-02 · Close LightApp and nRF Connect first.</small>
 <button class="gold" id="connect">Connect lights</button><button id="again" hidden>Reconnect</button>
 <p id="msg" role="status">First connection discovers services and reads values only.</p>
 <button id="probe" disabled>Check settings · 02 00 00</button><small>Enables FFF4 notifications and asks FFF1 for settings. Expect no visible change.</small><p id="report"></p></section>
+<section><header>BLE 04 · AUTO DISCOVERY</header><h2>Look for live colour changes</h2>
+<p id="scanStatus">Leave Phasing running. This checks whether the Bluetooth data changes as the colours alternate. It leaves the lighting mode alone.</p>
+<progress id="scanProgress" max="6" hidden style="width:100%"></progress>
+<button id="discover" class="gold" disabled>Start auto discovery</button>
+<button id="scanStop" hidden>Stop & disconnect</button>
+<pre id="findings" role="status" hidden></pre>
+<small>Keep Bluefy open. Results stay in this tab. Copy JSON in Session log for detailed timings.</small></section>
 <section id="test" hidden><header>PHYSICAL CHECK</header><p id="task"></p>
 <select id="result"><option value="">What do you see?</option><option>Red and yellow only</option><option>Blue and green only</option><option>All colours</option><option>All lights off</option><option>Flashing</option><option>Fading</option><option>No change</option><option>Unexpected behaviour</option></select>
 <input id="notes" placeholder="Optional details or duration"><button id="record">Save observation</button></section>
@@ -82,12 +89,89 @@ function issue(){
  if(!rx.startNotifications||!rx.addEventListener)return 'FFF4 notifications unavailable';
  return ''
 }
+let scan=null,readers=new Map(),nextScan=0;
+function diff(rows){
+ if(rows.length<2)return 'insufficient samples';
+ const changed=[];
+ for(let i=0;i<Math.max(...rows.map(a=>a.length));i++){
+ if(rows.some(a=>a[i]!==rows[0][i]))changed.push(i)
+ }
+ return changed.length?'changed byte offsets '+changed.join(', '):'unchanged';
+}
+function finishScan(s,reason){
+ if(scan!==s)return;
+ scan=null;
+ const lines=[reason+' · '+s.replies.length+'/6 settings replies'];
+ for(const [key,rows] of Object.entries(s.groups))lines.push(key+' × '+rows.length+' · '+diff(rows));
+ lines.push('Extra FFF4 packets observed: '+s.extra);
+ if(s.replies.length){
+ const d=decode(s.replies[0]);
+ lines.push('First report · brightness '+d.brightness+' · theme '+d.theme+' · mask '+hex([d.mask]));
+ if(d.theme===1||d.mask!==2)lines.push('Phasing alone was not selected at the start.');
+ }
+ lines.push('Changes are clues only. This scan cannot identify a command to hold one colour pair.');
+ $('findings').textContent=lines.join('\n');$('findings').hidden=false;
+ $('scanStop').hidden=true;$('scanProgress').hidden=true;
+ $('scanStatus').textContent='Did the colours alternate during this scan? Record what you saw below.';
+ log('Scan summary',lines);observe('Auto discovery · '+reason+' · Record what the strand did during the scan.');
+}
+function sample(s,k,v){
+ const a=Array.from(bytes(v));(s.groups[k]??=[]).push(a);
+ log('Sample '+k,{ms:Date.now()-s.start,hex:hex(a)})
+}
+function autoScan(){
+ if(scan||busy||!connected()||issue())return;
+ if(Date.now()<nextScan){say('Please wait a few seconds between scans.');return}
+ if(!confirm('Check for changing bytes while the lights alternate? Up to six FFF1 settings queries (02 00 00), FFF4 notifications and reads of FFF1/2/5 where supported. About 10–15 seconds. Low risk: no lighting, timer or firmware changes requested. Stop if behaviour changes.'))return;
+ const s=scan={start:Date.now(),groups:{},replies:[],extra:0};
+ nextScan=s.start+15000;
+ $('test').hidden=true;$('scanStop').hidden=false;$('findings').hidden=true;
+ $('scanProgress').value=0;$('scanProgress').hidden=false;
+ $('scanStatus').textContent='Watching FFF4. Keep Bluefy open and watch the colours.';
+ log('Auto discovery started');settings=null;
+ run(async(op,check)=>{
+ try{
+ await subscribe(rx,op);
+ const wait=async ms=>{await sleep(ms);check();if(scan!==s)throw Error('Scan stopped')};
+ await wait(1200);
+ const sources=new Map(readers);
+ for(let i=0;i<6;i++){
+ if(i)await wait([0,1050,1430,920,1280,1650][i]);
+ $('scanStatus').textContent='Checking settings · '+(i+1)+' of 6';
+ let token;
+ const reply=new Promise((resolve,reject)=>{token=pending={key:'brightness',resolve,reject}});
+ reply.catch(()=>{});
+ try{
+ log('TX settings','02 00 00');
+ await op(()=>write(tx,[2,0,0]));
+ const data=await limit(reply);check();
+ if(!token.packet)throw Error('Missing notification bytes');
+ sample(s,'FFF4 settings',token.packet);s.replies.push(token.packet);
+ settings=data;if(!first)first=data;
+ $('slider').value=$('level').textContent=data.brightness;
+ $('mode').selectedIndex=data.theme===1?7:packets.findIndex(p=>p[4]===data.mask&&data.mask<128);
+ }finally{if(pending===token)pending=null}
+ for(const [key,c] of sources){
+ try{const v=await op(()=>c.readValue());sample(s,key,v)}
+ catch(e){check();if(e.message==='Timeout')throw e;sources.delete(key);log('Read skipped',[key,String(e)])}
+ }
+ $('scanProgress').value=i+1
+ }
+ await wait(1000);
+ finishScan(s,'Complete');say('Discovery finished. See the summary below.')
+ }catch(e){finishScan(s,'Incomplete · '+e.message);throw e}
+ })
+}
+$('discover').onclick=autoScan;
+$('scanStop').onclick=()=>{if(scan)drop()};
+if(typeof document.addEventListener==='function')document.addEventListener('visibilitychange',()=>{if(document.hidden&&scan)drop()});
+
 function render(){
  let on=connected(), ready=on&&!issue()&&!busy;
  $('state').textContent=on?'Connected':busy?'Working…':'Disconnected';
  $('connect').textContent=on?'Disconnect':'Connect lights';
  $('connect').disabled=busy&&!on;$('wide').disabled=busy||on;$('again').hidden=!device||on||busy;
- $('probe').disabled=$('send').disabled=!ready;
+ $('discover').disabled=$('probe').disabled=$('send').disabled=!ready;
  for(let id of ['clock','slider','bright','mode','effect','power','restore'])$(id).disabled=!ready||!settings;
  drawMix();if(!first||!original(first))$('restore').disabled=true;
  if(power==null)$('power').disabled=true;
@@ -96,6 +180,8 @@ function render(){
  $('report').textContent=settings?'Last report · '+settings.brightness+'/99 · '+(settings.theme===1?'Auto rotate':effects.slice(0,7).filter((_,i)=>settings.mask&(1<<i)).join(' + ')||'Cycle'):'';
 }
 function reset(){
+ if(scan)finishScan(scan,'Stopped · disconnected');
+ readers.clear();
  gen++;for(let [c,f] of subs)c.removeEventListener('characteristicvaluechanged',f);
  subs.clear();tx=rx=settings=first=power=null;
  if(pending)pending.reject(Error('Disconnected'));pending=null;
@@ -120,8 +206,11 @@ async function run(fn){
 }
 function listen(c,e){
  const v=e.target.value;log('RX '+c.uuid,hex(v));
- if(c!==rx||!pending)return;
- const data=decode(v);if(data&&pending.key in data)pending.resolve(data)
+ if(c!==rx)return;
+ const data=decode(v);
+ if(pending&&data&&pending.key in data&&!pending.packet){
+ pending.packet=Array.from(bytes(v));pending.resolve(data)
+ }else if(scan){scan.extra++;sample(scan,'FFF4 other',v)}
 }
 async function subscribe(c,op){
  if(subs.has(c))return;
@@ -177,6 +266,9 @@ function connect(wide=false,reuse=false){
  for(let c of chars.filter(Boolean)){
  if(id===svc&&matches(c,'fff1'))tx=c;
  if(id===svc&&matches(c,'fff4'))rx=c;
+ if(id===svc&&typeof c.readValue==='function'){
+ for(let k of ['fff1','fff2','fff5'])if(matches(c,k))readers.set(k.toUpperCase(),c)
+ }
  let read=show(c,root);
  if(rightName()&&c.properties?.read&&['fff1','fff2','fff5','2a29','2a24','2a26','2a27'].some(k=>matches(c,k))){
  try{await read(op)}catch(e){if(e.message==='Timeout')throw e;log('Read failed',String(e))}
@@ -233,7 +325,7 @@ function command(a){
  let i=packets.findIndex(p=>hex(p)===h);
  if(i>=0)ask(a,effects[i],i===6?'All four colours steady':effects[i]+' animation if lit','','May flash or fade. Changes the effect.')
 }
-function observe(s){trial=s;$('task').textContent=s;$('test').hidden=false;$('result').selectedIndex=0;$('notes').value='';$('test').scrollIntoView({block:'nearest'})}
+function observe(s){trial=s;$('task').textContent=s;$('test').hidden=false;$('result').selectedIndex=0;$('notes').value='';if(!s.startsWith('Auto discovery'))$('test').scrollIntoView({block:'nearest'})}
 $('connect').onclick=()=>connected()?drop():connect();
 $('again').onclick=()=>connect(false,true);$('wide').onclick=()=>connect(true);
 $('probe').onclick=probe;
@@ -248,7 +340,7 @@ $('library').textContent='02 00 00  Settings\n03 01 01 bb  Brightness\n'+effects
 $('send').onclick=()=>{try{command(parse($('hex').value))}catch(e){alert(e.message)}};
 $('observe').onclick=()=>observe('Visual only · '+$('phase').value+' · Check for steady red and yellow, no blue or green.');
 $('record').onclick=()=>{if(!$('result').value)return alert('Choose a result');log('Observed',{trial,result:$('result').value,notes:$('notes').value});$('test').hidden=true;say('Observation saved in the session log.')};
-const json=()=>JSON.stringify({build:3,events},null,2);
+const json=()=>JSON.stringify({build:4,events},null,2);
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(json());$('copy').textContent='Copied';setTimeout(()=>$('copy').textContent='Copy JSON',1700)}catch{$('fallback').hidden=false;$('fallback').value=json();$('fallback').select()}};
 $('save').onclick=()=>{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([json()],{type:'application/json'}));a.download='lights.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)};
 $('clear').onclick=()=>{events=[];$('log').textContent=$('fallback').value='';$('fallback').hidden=true};
