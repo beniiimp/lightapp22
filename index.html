@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Christmas Light Studio</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:560px;background:radial-gradient(ellipse at top,#29221c,transparent 470px),#101012;color:#fcf5e9;font:16px/1.45 system-ui;padding:32px 16px 70px;color-scheme:dark;accent-color:#ffd08c}h1{font-size:30px;letter-spacing:-1.3px;line-height:1.13;margin:8px 0 24px}h2{font-size:19px;margin:4px 0 10px}small,label,p{color:#c6c1ba;font-size:14px}header{color:#ebc48e;letter-spacing:2px;font-size:11px;font-weight:700}section,details{margin:12px 0;padding:18px;border:1px solid #ffffff15;background:#1d1d20;border-radius:24px}button,input,select,textarea{width:100%;font:inherit;border:0;border-radius:14px;padding:12px;min-height:48px;margin:5px 0;background:#333337;color:inherit}button{font-weight:600;transition:transform .18s}button:active{transform:scale(.97)}button:disabled,select:disabled,input:disabled{opacity:.42}.gold{background:#ffda99;color:#291805}.row{display:flex;align-items:center;gap:8px}.row>*{flex:1;min-width:0}summary{cursor:pointer;padding:6px 0;font-weight:650}pre,textarea{white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto;font:12px/1.6 monospace}#msg,#report,output{color:#ffda99;overflow-wrap:anywhere}#strand{display:flex;justify-content:space-around;margin:24px 0 30px;border-top:2px solid #66513b}i{width:13px;height:20px;border-radius:50%;background:currentColor;box-shadow:0 6px 20px 4px currentColor;color:#ff4139}i:nth-child(even){color:#ffd16c}#test{position:relative;border-color:#bb935c}#tree div{border-top:1px solid #ffffff15;padding:9px 0;overflow-wrap:anywhere}#tree button{width:auto;margin-right:6px}a{color:#ffda99}
+</style>
+<header>AX8–719021　 /　 BLE 01</header><h1>Christmas Light Studio</h1>
+<section><h2 id="state">Disconnected</h2><small id="name">LED-6-02 · Close LightApp and nRF Connect first.</small>
+<button class="gold" id="connect">Connect lights</button><button id="again" hidden>Reconnect</button>
+<p id="msg" role="status">First connection discovers services and reads values only.</p>
+<button id="probe" disabled>Check settings · 02 00 00</button><small>Enables FFF4 notifications and asks FFF1 for settings. Expect no visible change.</small><p id="report"></p></section>
+<section id="test" hidden><header>PHYSICAL CHECK</header><p id="task"></p>
+<select id="result"><option value="">What do you see?</option><option>Red and yellow only</option><option>Blue and green only</option><option>All colours</option><option>All lights off</option><option>Flashing</option><option>Fading</option><option>No change</option><option>Unexpected behaviour</option></select>
+<input id="notes" placeholder="Optional details or duration"><button id="record">Save observation</button></section>
+<section><header>TARGET · PREVIEW ONLY</header><div id="strand"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><h2>Steady red & warm yellow</h2><small>Blue and green off. No documented group or pause command yet. Stay on lights all four colours.</small></section>
+<section><h2>Controller</h2><p id="lock">Requires a matching settings report. Each write needs approval.</p>
+<button id="clock" disabled>Check power & sync clock</button><button id="power" disabled>Power unknown</button>
+<label>Brightness · <output id="level">—</output><input type="range" min="10" max="99" id="slider" disabled></label>
+<button id="bright" disabled>Set brightness</button><select id="mode" disabled></select><button id="effect" disabled>Set effect</button><button id="restore" disabled>Restore first effect</button><small>Restores the first reported mode of this connection. For recovery, disconnect and choose Stay on in LightApp or power cycle normally.</small></section>
+<details><summary>GATT explorer</summary><p>Only browser-accessible services appear. Notifications change the subscription only.</p><div id="tree"></div><label>Operation timeout in seconds<input id="seconds" type="number" min="3" max="30" value="10"></label><button id="wide">Choose without name filter</button></details>
+<details><summary>Protocol & hex console</summary><p>Family reference · FFF0 / FFF1 with response / FFF4 notify. Experimental on this unit. Console accepts only the settings request, listed single effects, auto and brightness 0A–63. No timer, reset, raw channel or firmware commands.</p>
+<pre id="library"></pre><input id="hex" placeholder="02 00 00" maxlength="24"><button id="send" disabled>Review packet</button>
+<a href="https://github.com/WouterJN/homeassistant-ble-christmas-lights/blob/main/docs/PROTOCOL.md">Protocol reference</a></details>
+<details open><summary>Session log</summary><p>Last 500 entries, local to this tab. Export before closing. Reports may contain timer schedules.</p><div class="row"><button id="copy">Copy JSON</button><button id="save">Export JSON</button><button id="clear">Clear</button></div><textarea hidden readonly id="fallback"></textarea><pre id="log"></pre>
+<label>Persistence check<select id="phase"><option>While connected</option><option>Disconnected</option><option>Bluefy closed and reopened</option><option>Phone locked and unlocked</option><option>Reconnected</option><option>Power cycled</option></select></label><button id="observe">Log visible colours</button></details>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), uuid=x=>'0000'+x+'-0000-1000-8000-00805f9b34fb', svc=uuid('fff0'), expected='LED-6-02-00000000';
+const bytes=v=>v instanceof DataView?new Uint8Array(v.buffer,v.byteOffset,v.byteLength):v;
+const hex=a=>Array.from(bytes(a),v=>v.toString(16).padStart(2,'0')).join(' ').toUpperCase();
+const effects=['Wave','Phasing','Fade away in phase','Twinkling in phase','Fade away','Fast twinkling','Stay on','Auto rotate'];
+const packets=effects.map((_,i)=>[5,1,2,i===7?1:3,2**i]);
+function decode(v){
+ const a=Array.from(bytes(v));
+ if(a.length===18&&hex(a.slice(0,3))==='02 00 0F'&&a[3]>=10&&a[3]<=99&&[1,2,3].includes(a[16])&&a.slice(4,16).every((x,i)=>x<(i%2?60:24)))return {brightness:a[3],theme:a[16],mask:a[17]};
+ if(a.length===5&&hex(a.slice(0,3))==='00 00 02'&&a[3]<=3&&a[4]===0)return {power:a[3]};
+}
+function parse(s){
+ s=s.replace(/\s/g,'');if(!/^(?:[\da-f]{2}){3,5}$/i.test(s))throw Error('Use complete hexadecimal bytes');
+ const a=s.match(/../g).map(x=>parseInt(x,16)),h=hex(a);
+ if(h==='02 00 00'||packets.some(p=>hex(p)===h)||(/^03 01 01 ../.test(h)&&a.length===4&&a[3]>=10&&a[3]<=99))return a;
+ throw Error('Packet outside the allowed library');
+}
+function powerPacket(p){return [1,1,1,p^1]}
+function original(s){return s.theme===1?packets[7]:s.mask>0&&s.mask<128?[5,1,2,s.theme,s.mask]:null}
+let device,gen=0,busy=false,tx,rx,settings,first,power,pending,trial,last='',lastAt=0,events=[],subs=new Map();
+const connected=()=>!!device?.gatt?.connected;
+const say=s=>$('msg').textContent=s;
+function log(type,data=''){
+ events.push({time:new Date().toISOString(),type,data});events=events.slice(-500);
+ $('log').textContent=events.slice(-40).reverse().map(e=>e.time.slice(11,19)+'Z '+e.type+' '+JSON.stringify(e.data)).join('\n')
+}
+function render(){
+ let on=connected(), ready=on&&device.name===expected&&tx?.properties.write&&rx?.properties.notify&&!busy;
+ $('state').textContent=on?'Connected':busy?'Working…':'Disconnected';
+ $('connect').textContent=on?'Disconnect':'Connect lights';
+ $('connect').disabled=busy&&!on;$('wide').disabled=busy||on;$('again').hidden=!device||on||busy;
+ $('probe').disabled=$('send').disabled=!ready;
+ for(let id of ['clock','slider','bright','mode','effect','power','restore'])$(id).disabled=!ready||!settings;
+ if(!first||!original(first))$('restore').disabled=true;
+ if(power==null)$('power').disabled=true;
+ $('power').textContent=power==null?'Power unknown':(power&1?'Turn off':'Turn on')+' · timers '+(power&2?'enabled':'disabled');
+ $('lock').textContent=settings?'Report matched. Confirm changes on the strand.':'Waiting for a compatible 18-byte report.';
+ $('report').textContent=settings?'Last report · '+settings.brightness+'/99 · '+(settings.theme===1?'Auto rotate':effects.slice(0,7).filter((_,i)=>settings.mask&(1<<i)).join(' + ')||'Cycle'):'';
+}
+function reset(){
+ gen++;for(let [c,f] of subs)c.removeEventListener('characteristicvaluechanged',f);
+ subs.clear();tx=rx=settings=first=power=null;
+ if(pending)pending.reject(Error('Disconnected'));pending=null;
+ $('tree').replaceChildren();$('level').textContent='—';busy=false;render()
+}
+function drop(){
+ if(connected())device.gatt.disconnect();reset();log('Disconnected');say('Disconnected. Check the lights before reconnecting.')
+}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function limit(p){
+ let timer;
+ try{return await Promise.race([p,new Promise((_,reject)=>timer=setTimeout(()=>reject(Error('Timeout')),Math.min(30,Math.max(3,+$('seconds').value||10))*1000))])}
+ finally{clearTimeout(timer)}
+}
+async function run(fn){
+ if(busy)return;busy=true;render();let g=gen;
+ const check=()=>{if(g!==gen)throw Error('Stale connection')};
+ const op=async f=>{check();let v=await limit(f());check();await sleep(180);check();return v};
+ try{await fn(op,check)}
+ catch(e){if(g===gen){if(e.message==='Timeout')drop();say(String(e));log('Error',String(e))}}
+ finally{if(g===gen){busy=false;render()}}
+}
+function listen(c,e){
+ const v=e.target.value;log('RX '+c.uuid,hex(v));
+ if(c!==rx||!pending)return;
+ const data=decode(v);if(data&&pending.key in data)pending.resolve(data)
+}
+async function subscribe(c,op){
+ if(subs.has(c))return;
+ let f=e=>listen(c,e);c.addEventListener('characteristicvaluechanged',f);
+ try{await op(()=>c.startNotifications());subs.set(c,f);log('Subscribed',c.uuid)}
+ catch(e){c.removeEventListener('characteristicvaluechanged',f);throw e}
+}
+function add(parent,tag,s,fn){let n=document.createElement(tag);n.textContent=s;if(fn)n.onclick=fn;parent.append(n);return n}
+function show(c,root){
+ let p=c.properties,props=['read','write','writeWithoutResponse','notify','indicate'].filter(k=>p[k]);
+ log('Characteristic',[c.uuid,props]);let row=add(root,'div',c.uuid+' · '+props.join(' / '));let out=add(row,'pre','');
+ async function read(op){let v=await op(()=>c.readValue());out.textContent=hex(v);log('Read '+c.uuid,out.textContent)}
+ if(p.read)add(row,'button','Read',()=>run(read));
+ if(p.notify||p.indicate)add(row,'button','Toggle notifications',()=>run(async op=>{
+ if(!subs.has(c))await subscribe(c,op);else{await op(()=>c.stopNotifications());c.removeEventListener('characteristicvaluechanged',subs.get(c));subs.delete(c);log('Unsubscribed',c.uuid)}
+ }));
+ return read
+}
+function connect(wide=false,reuse=false){
+ run(async(op,check)=>{
+ if(!navigator.bluetooth?.requestDevice||!window.isSecureContext)throw Error('Open the HTTPS page directly in Bluefy and allow Bluetooth.');
+ let options={optionalServices:[svc,uuid('180a')]};
+ if(wide)options.acceptAllDevices=true;else options.filters=[{namePrefix:'LED-6-02'},{services:[svc]}];
+ if(!reuse){
+ let d=await navigator.bluetooth.requestDevice(options);check();
+ if(device)device.removeEventListener('gattserverdisconnected',lost);
+ device=d;device.addEventListener('gattserverdisconnected',lost)
+ }
+ $('name').textContent=device.name||'Unnamed device';log('Selected',device.name);
+ let d=device,g0=gen,link=d.gatt.connect();link.then(()=>{if(gen!==g0&&(device!==d||!busy))d.gatt.disconnect()},()=>{});
+ let server=await op(()=>link);log('Connected');render();
+ for(let id of [svc,uuid('180a')]){
+ let service;
+ try{service=await op(()=>server.getPrimaryService(id))}catch(e){if(id===svc||e.message==='Timeout')throw e;log('Unavailable',id);continue}
+ log('Service',id);let root=add($('tree'),'div',id);
+ let chars;
+ try{chars=await op(()=>service.getCharacteristics())}catch(e){
+ if(e.message==='Timeout')throw e;chars=[];
+ for(let key of id===svc?['fff1','fff2','fff3','fff4','fff5']:['2a29','2a24','2a26','2a27']){
+ try{chars.push(await op(()=>service.getCharacteristic(uuid(key))))}catch(err){if(err.message==='Timeout')throw err;log('Unavailable',key)}
+ }}
+ for(let c of chars){
+ if(id===svc&&c.uuid===uuid('fff1'))tx=c;
+ if(id===svc&&c.uuid===uuid('fff4'))rx=c;
+ let read=show(c,root);
+ if(device.name===expected&&c.properties.read&&['fff1','fff2','fff5','2a29','2a24','2a26','2a27'].some(k=>uuid(k)===c.uuid)){
+ try{await read(op)}catch(e){if(e.message==='Timeout')throw e;log('Read failed',String(e))}
+ }
+ }
+ }
+ say(device.name===expected&&tx?.properties.write&&rx?.properties.notify?'Discovery complete. Tap Check settings.':'Profile mismatch. Writes locked. Export the log.')
+ })
+}
+function lost(e){if(e.target===device&&!connected()){reset();log('Link lost');say('Link closed. Reconnect or open LightApp.')}}
+async function write(c,a,response=true){
+ const data=Uint8Array.from(a);
+ if(response&&c.properties.write){
+ if(c.writeValueWithResponse)return c.writeValueWithResponse(data);
+ if(c.writeValue&&!c.properties.writeWithoutResponse)return c.writeValue(data)
+ }
+ if(!response&&c.properties.writeWithoutResponse&&c.writeValueWithoutResponse)return c.writeValueWithoutResponse(data);
+ throw Error('Required write type unavailable')
+}
+function ask(a,purpose,expect,key='',risk='May change the selected lighting setting.'){
+ if(busy||$('probe').disabled||(!settings&&key!=='brightness'))return;
+ const h=hex(a);
+ if(last===h&&Date.now()-lastAt<2500)return say('Duplicate blocked. Wait a moment.');
+ if(!confirm('Test on LED-6-02 · '+purpose+'\nFFF4 notify → FFF1 with response\n'+h+'\nHypothesis: this controller uses the Lights App protocol.\nExpected: '+expect+'\nRisk: '+risk+' Protocol match is provisional.\nSend once?'))return;
+ run(async(op,check)=>{
+ await subscribe(rx,op);
+ let reply,token;
+ if(key==='brightness')settings=null;else if(key==='power')power=null;
+ if(key){reply=new Promise((resolve,reject)=>pending={key,resolve,reject});token=pending;reply.catch(()=>{})}
+ try{
+ last=h;lastAt=Date.now();log('TX attempt',h);say('Waiting for controller…');
+ await op(()=>write(tx,a));log('GATT acknowledged',h);
+ observe(purpose+' · '+h+' · Expect '+expect);
+ if(key){
+ let data=await limit(reply);check();log('Decoded',data);
+ if(key==='brightness'){settings=data;if(!first)first=data;$('slider').value=$('level').textContent=data.brightness;
+ $('mode').selectedIndex=data.theme===1?7:packets.findIndex(p=>p[4]===data.mask&&data.mask<128)}
+ else power=data.power;
+ say('Report received. Record what you see.')
+ }else{
+ if(a[0]===1)power=null;else settings=null;
+ $('report').textContent='';say('Write acknowledged. Verify visually and check settings again for readback.')
+ }
+ }finally{if(token&&pending===token)pending=null}
+ })
+}
+function probe(){ask([2,0,0],'Read settings','18 bytes on FFF4, no light change','brightness','Low. No setting change documented.')}
+function command(a){
+ let h=hex(a);if(h==='02 00 00')return probe();
+ if(!settings)return say('Check settings first.');
+ if(a[0]===3)return ask(a,'Brightness '+a[3]+'/99','Brightness changes if lit');
+ let i=packets.findIndex(p=>hex(p)===h);
+ if(i>=0)ask(a,effects[i],i===6?'All four colours steady':effects[i]+' animation if lit','','May flash or fade. Changes the effect.')
+}
+function observe(s){trial=s;$('task').textContent=s;$('test').hidden=false;$('result').selectedIndex=0;$('notes').value='';$('test').scrollIntoView({block:'nearest'})}
+$('connect').onclick=()=>connected()?drop():connect();
+$('again').onclick=()=>connect(false,true);$('wide').onclick=()=>connect(true);
+$('probe').onclick=probe;
+$('clock').onclick=()=>{let d=new Date();ask([0,0,3,d.getHours(),d.getMinutes(),d.getSeconds()],'Read power and sync local time','5-byte report, timer schedule may take effect','power','Can set the controller clock to the time shown in the packet. Confirm promptly.')}
+$('power').onclick=()=>{if(power!=null)ask(powerPacket(power),'Toggle power',power&1?'Lights off':'Lights on if timers permit','','Changes power, preserves reported timer bit.')}
+$('slider').oninput=()=>$('level').textContent=$('slider').value;
+$('bright').onclick=()=>command(parse(hex([3,1,1,+$('slider').value])));
+effects.forEach(s=>add($('mode'),'option',s));
+$('effect').onclick=()=>{if($('mode').selectedIndex>=0)command(packets[$('mode').selectedIndex])};
+$('restore').onclick=()=>{if(first&&original(first))ask(original(first),'Restore initial mode','First reported effect resumes','','May flash. Does not reset timers.')}
+$('library').textContent='02 00 00  Settings\n03 01 01 bb  Brightness\n'+effects.map((s,i)=>hex(packets[i])+'  '+s).join('\n')+'\nVerified on this unit: none at build time.';
+$('send').onclick=()=>{try{command(parse($('hex').value))}catch(e){alert(e.message)}};
+$('observe').onclick=()=>observe('Visual only · '+$('phase').value+' · Check for steady red and yellow, no blue or green.');
+$('record').onclick=()=>{if(!$('result').value)return alert('Choose a result');log('Observed',{trial,result:$('result').value,notes:$('notes').value});$('test').hidden=true;say('Observation saved in the session log.')};
+const json=()=>JSON.stringify({build:1,events},null,2);
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(json());$('copy').textContent='Copied';setTimeout(()=>$('copy').textContent='Copy JSON',1700)}catch{$('fallback').hidden=false;$('fallback').value=json();$('fallback').select()}};
+$('save').onclick=()=>{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([json()],{type:'application/json'}));a.download='lights.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)};
+$('clear').onclick=()=>{events=[];$('log').textContent=$('fallback').value='';$('fallback').hidden=true};
+render();if(!navigator.bluetooth?.requestDevice)say('Web Bluetooth unavailable. Open this URL in Bluefy.');
+</script></html>
