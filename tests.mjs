@@ -2,10 +2,13 @@
 import {readFileSync} from 'node:fs';
 const source=readFileSync(new URL('./index.html',import.meta.url),'utf8').split('<script>')[1].split('</script>')[0];
 async function runTests(){
-const nodes={},element=()=>({append(){},replaceChildren(){},scrollIntoView(){},value:'',selectedIndex:0}),doc={getElementById:id=>nodes[id]??=element(),createElement:element};
+const nodes={},element=()=>({append(){},replaceChildren(){},scrollIntoView(){},setAttribute(){},value:'',selectedIndex:0}),doc={getElementById:id=>nodes[id]??=element(),createElement:element};
 let test=new Function("document","navigator","window","confirm","setTimeout","clearTimeout",source+`
 return async function(){
  let n=0;function ok(x){if(!x)throw Error('check '+n);n++}
+ for(let m=1;m<=127;m++)ok(hex(mixPacket(m))==='05 01 02 03 '+m.toString(16).padStart(2,'0').toUpperCase());
+ for(let m of [0,-1,128,255,1.5]){let rejected=false;try{mixPacket(m)}catch{rejected=true}ok(rejected)}
+ ok($('mixApply').disabled&&$('mixHex').value==='0501020340');
  for(let p of packets)ok(hex(parse(hex(p)))===hex(p))
  for(let i=0;i<256;i++){let valid=true;try{parse(hex([3,1,1,i]))}catch{valid=false}ok(valid===(i>=10&&i<=99))}
  for(let i=0;i<4;i++)ok((powerPacket(i)[3]&2)===(i&2))
@@ -19,7 +22,7 @@ return async function(){
  async function idle(){while(busy)await sleep(5)}
  connect();await idle();ok(!txs.length&&!$('probe').disabled&&$('effect').disabled);
  probe();await idle();ok(settings?.mask===64&&txs[0]==='02 00 00'&&!$('effect').disabled);
- command(packets[1]);await idle();ok(txs[1]==='05 01 02 03 02'&&!settings);drop();ok($('probe').disabled);
+ mask=2;drawMix();ok(!$("mixApply").disabled);$("mixApply").onclick();await idle();ok(txs[1]==='05 01 02 03 02'&&!settings);drop();ok($('probe').disabled);
  return n
 }`)(doc,{bluetooth:{}},{isSecureContext:true},()=>true,setTimeout,clearTimeout);console.log(await test(),'checks passed')}
 await runTests();
