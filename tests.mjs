@@ -31,7 +31,16 @@ return async function(){
  probe();await idle();ok(settings?.mask===64&&txs.length===3);drop();
  server.getPrimaryService=id=>{if(id!==svc)throw Error();return {getCharacteristics:()=>[c],getCharacteristic:x=>x===65521?t:null}};
  connect();await idle();ok(!$('probe').disabled);drop();
- t.uuid='fff3';connect();await idle();ok($('probe').disabled&&txs.length===3);drop();
+ ok(diff([[1],[1]])==='unchanged');ok(diff([[1,2],[1,3]]).endsWith('1'));
+ let count=0;
+ const r={uuid:'FFF2',properties:{read:true},readValue(){return Uint8Array.of(count++%2)}};
+ server.getPrimaryService=id=>{if(id!==svc)throw Error();return {getCharacteristics:()=>[c,t,r]}};
+ connect();await idle();ok(!$('discover').disabled);autoScan();autoScan();await idle();
+ ok(txs.length===9&&txs.slice(3).every(h=>h==='02 00 00'));
+ ok($('findings').textContent.includes('Complete · 6/6'));ok($('findings').textContent.includes('FFF2 × 6 · changed byte offsets 0'));
+ ok($('findings').textContent.includes('FFF4 settings × 6 · unchanged'));ok(!scan&&!pending);
+ nextScan=0;autoScan();$('scanStop').onclick();await sleep(250);ok(!scan&&!pending&&!connected()&&txs.length===9);
+ t.uuid='fff3';connect();await idle();ok($('probe').disabled&&txs.length===9);drop();
  return n
 }`)(doc,{bluetooth:{}},{isSecureContext:true},()=>true,setTimeout,clearTimeout);console.log(await test(),'checks passed')}
 await runTests();
